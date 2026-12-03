@@ -1,0 +1,40 @@
+name: Construire l'application
+on:
+  push:
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Décompresser le dernier zip envoyé
+        run: |
+          ZIP=$(git log -1 --diff-filter=AM --name-only --pretty=format: -- '*.zip' | grep . | head -1)
+          echo "Projet utilisé : $ZIP"
+          unzip -o "$ZIP"
+      - name: Préparer les mises à jour automatiques
+        run: |
+          echo "$GITHUB_REPOSITORY" > app/src/main/assets/repo.txt
+          CODE=$(grep -m1 versionCode app/build.gradle | grep -o '[0-9]\+')
+          NAME=$(grep -m1 versionName app/build.gradle | sed 's/.*"\(.*\)".*/\1/')
+          printf "CODE=%s\nNAME=%s\n" "$CODE" "$NAME" > version.txt
+          echo "VNAME=$NAME" >> $GITHUB_ENV
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.7'
+      - run: gradle assembleDebug --no-daemon --stacktrace
+      - run: cp app/build/outputs/apk/debug/app-debug.apk OREA-ORBIT.apk
+      - name: Publier dans Releases
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release delete derniere-version -y --cleanup-tag || true
+          gh release create derniere-version OREA-ORBIT.apk version.txt --title "ORÉA ORBIT $VNAME" --notes "Téléchargez OREA-ORBIT.apk et installez-le."
