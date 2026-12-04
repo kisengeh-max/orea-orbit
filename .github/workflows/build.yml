@@ -1,40 +1,86 @@
-name: Construire l'application
+name: Construire ORÉA ORBIT
+
 on:
   push:
+    branches: [main]
   workflow_dispatch:
+
 permissions:
   contents: write
+  pages: write
+  id-token: write
+
+concurrency:
+  group: build
+  cancel-in-progress: true
+
 jobs:
-  apk:
+  build:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
+
       - name: Décompresser le dernier zip envoyé
         run: |
-          ZIP=$(git log -1 --diff-filter=AM --name-only --pretty=format: -- '*.zip' | grep . | head -1)
-          echo "Projet utilisé : $ZIP"
-          unzip -o "$ZIP"
-      - name: Préparer les mises à jour automatiques
+          ZIP=$(git log --diff-filter=AM --name-only --pretty=format: -- '*.zip' | grep -m1 .)
+          echo "Zip utilisé : $ZIP"
+          rm -rf projet && mkdir projet
+          unzip -o -q "$ZIP" -d projet
+          DIR=$(dirname "$(find projet -name settings.gradle | head -1)")
+          echo "PROJET=$DIR" >> $GITHUB_ENV
+
+      - name: Lien du dépôt et numéro de version
         run: |
-          echo "$GITHUB_REPOSITORY" > app/src/main/assets/repo.txt
-          CODE=$(grep -m1 versionCode app/build.gradle | grep -o '[0-9]\+')
-          NAME=$(grep -m1 versionName app/build.gradle | sed 's/.*"\(.*\)".*/\1/')
-          printf "CODE=%s\nNAME=%s\n" "$CODE" "$NAME" > version.txt
-          echo "VNAME=$NAME" >> $GITHUB_ENV
+          cd "$PROJET"
+          echo "${{ github.repository }}" > app/src/main/assets/repo.txt
+          CODE=$(grep -oP 'versionCode\s+\K[0-9]+' app/build.gradle)
+          NAME=$(grep -oP 'versionName\s+"\K[^"]+' app/build.gradle)
+          printf "CODE=%s\nNAME=%s\n" "$CODE" "$NAME" > "$GITHUB_WORKSPACE/version.txt"
+          cat "$GITHUB_WORKSPACE/version.txt"
+
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '17'
-      - uses: gradle/actions/setup-gradle@v4
+
+      - uses: gradle/actions/setup-gradle@v3
         with:
           gradle-version: '8.7'
-      - run: gradle assembleDebug --no-daemon --stacktrace
-      - run: cp app/build/outputs/apk/debug/app-debug.apk OREA-ORBIT.apk
-      - name: Publier dans Releases
-        env:
-          GH_TOKEN: ${{ github.token }}
+
+      - name: Compiler l'APK
         run: |
-          gh release delete derniere-version -y --cleanup-tag || true
-          gh release create derniere-version OREA-ORBIT.apk version.txt --title "ORÉA ORBIT $VNAME" --notes "Téléchargez OREA-ORBIT.apk et installez-le."
+          cd "$PROJET"
+          gradle assembleDebug --no-daemon
+          cp app/build/outputs/apk/debug/app-debug.apk "$GITHUB_WORKSPACE/OREA-ORBIT.apk"
+
+      - name: Publier la version
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release delete derniere-version --yes --cleanup-tag || true
+          gh release create derniere-version OREA-ORBIT.apk version.txt \
+            --title "ORÉA ORBIT $(grep NAME= version.txt | cut -d= -f2)" \
+            --notes "Téléchargez OREA-ORBIT.apk ci-dessous." --latest
+
+      - name: Préparer la page de téléchargement
+        run: |
+          mkdir -p site
+          if [ -d "$PROJET/web" ]; then cp -r "$PROJET/web/." site/; fi
+          cp version.txt site/version.txt
+
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: site
+
+  page:
+    needs: build
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - id: deploy
+        uses: actions/deploy-pages@v4
