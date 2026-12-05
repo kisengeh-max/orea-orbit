@@ -62,7 +62,7 @@ jobs:
           gh release delete derniere-version --yes --cleanup-tag || true
           gh release create derniere-version OREA-ORBIT.apk version.txt \
             --title "ORÉA ORBIT $(grep NAME= version.txt | cut -d= -f2)" \
-            --notes "Téléchargez OREA-ORBIT.apk ci-dessous." --latest
+            --notes "Android : OREA-ORBIT.apk · Windows : OREA-ORBIT-Windows.exe" --latest
 
       - name: Préparer la page de téléchargement
         run: |
@@ -73,6 +73,44 @@ jobs:
       - uses: actions/upload-pages-artifact@v3
         with:
           path: site
+
+  windows:
+    needs: build
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Décompresser le dernier zip envoyé
+        shell: bash
+        run: |
+          ZIP=$(git log --diff-filter=AM --name-only --pretty=format: -- '*.zip' | grep -m1 .)
+          echo "Zip utilisé : $ZIP"
+          rm -rf projet && mkdir projet
+          7z x "$ZIP" -oprojet -y > /dev/null
+          if [ -f projet/settings.gradle ]; then echo "PROJET=$GITHUB_WORKSPACE/projet" >> $GITHUB_ENV
+          else D=$(ls -d projet/*/ | head -1); echo "PROJET=$GITHUB_WORKSPACE/${D%/}" >> $GITHUB_ENV; fi
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Construire l'appli Windows
+        shell: bash
+        run: |
+          cd "$PROJET/desktop"
+          NAME=$(sed -n 's/.*versionName *"\([^"]*\)".*/\1/p' ../app/build.gradle | head -1)
+          node -e "const f='package.json',p=require('./'+f);p.version=process.argv[1];require('fs').writeFileSync(f,JSON.stringify(p,null,2))" "$NAME"
+          rm -rf renderer/pdfjs && cp -r ../app/src/main/assets/pdfjs renderer/pdfjs
+          npm install --no-audit --no-fund
+          npx electron-builder --win nsis --x64 --publish never
+
+      - name: Ajouter l'installateur Windows à la version
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: gh release upload derniere-version "$PROJET/desktop/dist/OREA-ORBIT-Windows.exe" --clobber
 
   page:
     needs: build
