@@ -89,14 +89,19 @@ jobs:
           echo "Zip utilisé : $ZIP"
           rm -rf projet && mkdir projet
           7z x "$ZIP" -oprojet -y > /dev/null
-          if [ -f projet/settings.gradle ]; then echo "PROJET=$GITHUB_WORKSPACE/projet" >> $GITHUB_ENV
-          else D=$(ls -d projet/*/ | head -1); echo "PROJET=$GITHUB_WORKSPACE/${D%/}" >> $GITHUB_ENV; fi
+          if [ -f projet/settings.gradle ]; then P="$GITHUB_WORKSPACE/projet"
+          else D=$(ls -d projet/*/ | head -1); P="$GITHUB_WORKSPACE/${D%/}"; fi
+          echo "PROJET=$P" >> $GITHUB_ENV
+          if [ -d "$P/desktop" ]; then echo "WIN=1" >> $GITHUB_ENV
+          else echo "WIN=0" >> $GITHUB_ENV; echo "::notice::Pas de dossier desktop/ dans le zip : version Windows sautée (l'APK n'est pas concerné)."; fi
 
       - uses: actions/setup-node@v4
+        if: env.WIN == '1'
         with:
           node-version: '20'
 
       - name: Construire l'appli Windows
+        if: env.WIN == '1'
         shell: bash
         run: |
           cd "$PROJET/desktop"
@@ -107,6 +112,7 @@ jobs:
           npx electron-builder --win nsis --x64 --publish never
 
       - name: Ajouter l'installateur Windows à la version
+        if: env.WIN == '1'
         shell: bash
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -122,3 +128,4 @@ jobs:
     steps:
       - id: deploy
         uses: actions/deploy-pages@v4
+        
